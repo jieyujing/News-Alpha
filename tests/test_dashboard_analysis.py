@@ -1345,6 +1345,39 @@ def test_api_aggregation_stats_returns_readonly_report(monkeypatch):
     assert data["skipped_7d"] == 9
 
 
+def test_api_aggregation_stats_passes_aggregation_vs_other_counts(monkeypatch):
+    endpoint = next(route.endpoint for route in app.routes if getattr(route, "path", "") == "/api/aggregation/stats")
+    monkeypatch.setitem(endpoint.__globals__, "history_health", lambda: {"status": "ok"})
+    monkeypatch.setitem(
+        endpoint.__globals__,
+        "query_aggregation_report",
+        lambda: {
+            "agg_enabled": True,
+            "aggregation_skipped_24h": 1,
+            "aggregation_skipped_7d": 4,
+            "other_skipped_24h": 2,
+            "skipped_24h": 3,
+            "skipped_7d": 9,
+            "skip_category_counts_24h": {"aggregation": 1, "telegram_not_configured": 2},
+            "hourly_counts": [],
+            "aggregation_hourly_counts": [],
+            "daily_counts": [],
+            "aggregation_daily_counts": [],
+            "skip_records": [],
+        },
+    )
+
+    response = asyncio.run(endpoint())
+    data = json.loads(response.body)
+
+    assert response.status_code == 200
+    assert data["aggregation_skipped_24h"] == 1
+    assert data["aggregation_skipped_7d"] == 4
+    assert data["other_skipped_24h"] == 2
+    assert data["skipped_24h"] == 3
+    assert data["skip_category_counts_24h"] == {"aggregation": 1, "telegram_not_configured": 2}
+
+
 def test_api_aggregation_stats_returns_503_when_history_unavailable(monkeypatch):
     endpoint = next(route.endpoint for route in app.routes if getattr(route, "path", "") == "/api/aggregation/stats")
     monkeypatch.setitem(endpoint.__globals__, "history_health", lambda: {"status": "missing"})
@@ -1783,18 +1816,120 @@ def test_analyze_templates_show_selection_hints_and_asset_market_sync():
     assert "hourly_counts" in (TEMPLATE_DIR / "aggregation.html").read_text()
     assert "refreshAggregationStats" in (TEMPLATE_DIR / "aggregation.html").read_text()
     assert "/api/aggregation/stats" in (TEMPLATE_DIR / "aggregation.html").read_text()
+    aggregation_template = (TEMPLATE_DIR / "aggregation.html").read_text()
+    assert "24h 聚合抑制" in aggregation_template
+    assert "24h 其他 skipped" in aggregation_template
+    assert "aggregation_skipped_24h" in aggregation_template
+    assert "aggregation_hourly_counts" in aggregation_template
+    assert "skip_category_counts_24h" in aggregation_template
+    assert "skip_category" in aggregation_template
+    assert "aggregation_v2" in aggregation_template
+    assert "24h skipped 原因拆分" in aggregation_template
+    assert "aggregation_skipped_24h ?? '-'" in aggregation_template
+    assert "其他原因由 Telegram 配置、测试保护或摘要策略产生" in aggregation_template
     assert "无需处理" in ws_initial_template
     assert "建议逐条确认" in ws_initial_template
     assert "建议手动补拉" in ws_initial_template
     assert "last_ingested_at={{ last_ingested_at or '-' }}" in ws_initial_template
     assert "晚于 last_ingested_at" in ws_initial_template
     assert "--catch-up" in ws_initial_template
+    assert 'id="ws-initial"' in system_template
+    assert '{% include "ws_initial_review.html" %}' in system_template
+    assert 'href="#ws-initial"' in system_template
+    assert 'href="/system/ws-initial"' not in system_template
     assert "parts.hour - 8" in item_template
     assert "Number(time) + 8 * 3600" in item_template
     assert "缺失证据来自各次模型原始输出" in compare_template
     assert "run-overview" in run_template
     assert "answer-summary::before" in run_template
     assert 'content: "结论"' in run_template
+
+
+def test_ws_initial_review_is_inlined_in_system_page():
+    from jinja2 import Environment, FileSystemLoader
+
+    env = Environment(loader=FileSystemLoader(str(TEMPLATE_DIR)))
+    request = type("Request", (), {"url": type("Url", (), {"path": "/system"})()})()
+
+    rendered = env.get_template("system.html").render(
+        request=request,
+        health={"status": "ok"},
+        nav={"t3": 0},
+        system_health={
+            "ops_overview": {
+                "summary": {"status": "ok", "label": "运行正常", "text": "", "freshness": "1 分钟未入库"},
+                "lanes": [
+                    {
+                        "key": "ws_initial",
+                        "label": "Initial History",
+                        "status": "info",
+                        "badge": "补到新消息",
+                        "headline": "最近快照新增 2 条",
+                        "detail": "",
+                        "latest": "2026-12-21 12:00:00",
+                        "count_24h": 2,
+                    }
+                ],
+                "actions": [],
+                "max_source_count": 1,
+                "max_telegram_count": 1,
+            },
+            "realtime_sources": [],
+            "telegram_counts": {},
+            "delivery_latest": {},
+            "catchup_summary_latest": {},
+            "ws_initial_state": {
+                "last_at": "2026-12-21 12:01:00",
+                "count": "40",
+                "saved_count": "2",
+                "oldest_published_at": "2026-12-21 11:00:00",
+                "newest_published_at": "2026-12-21 12:00:00",
+            },
+            "rest_state": {},
+            "recent_monitor_log_events": {"exists": False, "events": [], "path": ""},
+            "today_t3": 0,
+            "today_t2": 0,
+            "total_items": 0,
+            "db_size_mb": 0,
+            "monitor_status": "ok",
+            "minutes_stale": 1,
+            "system_notices": [],
+        },
+        provider_statuses=[],
+        provider_call_stats={},
+        ws_review={
+            "state": {
+                "last_ingested_at": "2026-12-21 12:00:00",
+                "last_ingested_id": "cur-1",
+                "last_ws_initial_at": "2026-12-21 12:01:00",
+                "last_ws_initial_count": "40",
+                "last_ws_initial_saved_count": "2",
+                "last_ws_initial_oldest_published_at": "2026-12-21 11:00:00",
+                "last_ws_initial_newest_published_at": "2026-12-21 12:00:00",
+            },
+            "items": [],
+            "total_reviewed": 0,
+            "newer_than_cursor": 0,
+            "last_ingested_at": "2026-12-21 12:00:00",
+        },
+    )
+
+    assert 'id="ws-initial"' in rendered
+    assert "Initial History 下钻" in rendered
+    assert "无需处理" in rendered
+    assert 'href="#ws-initial"' in rendered
+    assert 'href="/system/ws-initial"' not in rendered
+
+
+def test_system_ws_initial_route_redirects_to_inline_anchor():
+    from fastapi.responses import RedirectResponse
+
+    endpoint = next(route.endpoint for route in app.routes if getattr(route, "path", "") == "/system/ws-initial")
+    response = asyncio.run(endpoint())
+
+    assert isinstance(response, RedirectResponse)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/system#ws-initial"
 
 
 def test_item_template_shows_published_at_to_second():

@@ -1,61 +1,4 @@
-{% extends "base.html" %}
-{% block title %}WebSocket Initial History 下钻{% endblock %}
-{% block head %}
-<style>
-  .review-note {
-    display: grid;
-    gap: 8px;
-    line-height: 1.55;
-    margin-bottom: 14px;
-  }
-  .review-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-    margin-bottom: 14px;
-  }
-  .review-card {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    padding: 13px 14px;
-  }
-  .review-label {
-    color: var(--muted);
-    font-size: 12px;
-    margin-bottom: 5px;
-  }
-  .review-value {
-    font-size: 20px;
-    font-weight: 700;
-    overflow-wrap: anywhere;
-  }
-  .cursor-cell {
-    display: grid;
-    gap: 4px;
-  }
-  @media (max-width: 900px) {
-    .review-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 620px) {
-    .review-grid {
-      grid-template-columns: 1fr;
-    }
-    .table-wrap table {
-      min-width: 760px;
-    }
-  }
-</style>
-{% endblock %}
-
-{% block content %}
-  <div class="page-head">
-    <h1>Initial History 下钻</h1>
-    <div class="meta">只读审计 · 不推进游标 · 不补发 Telegram</div>
-  </div>
-
+{# Partial: WebSocket Initial History 下钻内容，由 /system 页内联渲染（锚点 #ws-initial）。 #}
   {% if not review %}
   <div class="card"><div class="empty">历史库不可用，无法读取 WebSocket initial history</div></div>
   {% else %}
@@ -164,4 +107,3 @@
   <div class="card"><div class="empty">暂无 ws_initial 入库记录</div></div>
   {% endif %}
   {% endif %}
-{% endblock %}

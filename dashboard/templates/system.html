@@ -125,6 +125,38 @@
   .ops-bar-fill.sent { background: var(--sent-fg); }
   .ops-bar-fill.warn { background: var(--warn-fg); }
   .ops-bar-fill.failed { background: var(--fail-fg); }
+  .review-note {
+    display: grid;
+    gap: 8px;
+    line-height: 1.55;
+    margin-bottom: 14px;
+  }
+  .review-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .review-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    padding: 13px 14px;
+  }
+  .review-label {
+    color: var(--muted);
+    font-size: 12px;
+    margin-bottom: 5px;
+  }
+  .review-value {
+    font-size: 20px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .cursor-cell {
+    display: grid;
+    gap: 4px;
+  }
   .system-detail table {
     min-width: 0;
     table-layout: fixed;
@@ -144,9 +176,15 @@
     .ops-lane-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .review-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   @media (max-width: 620px) {
     .ops-lane-grid {
+      grid-template-columns: 1fr;
+    }
+    .review-grid {
       grid-template-columns: 1fr;
     }
     .ops-bar-row {
@@ -199,7 +237,7 @@
         {% if lane.latest %}最近：<span class="mono">{{ lane.latest }}</span> · {% endif %}24h {{ lane.count_24h }}
       </div>
       {% if lane.key == 'ws_initial' %}
-      <a class="button-link secondary" href="/system/ws-initial" style="width:max-content">查看下钻</a>
+      <a class="button-link secondary" href="#ws-initial" style="width:max-content">查看下钻</a>
       {% endif %}
     </div>
     {% endfor %}
@@ -358,10 +396,20 @@
       · 覆盖 <span class="mono">{{ system_health.ws_initial_state.oldest_published_at or '-' }}</span>
       至 <span class="mono">{{ system_health.ws_initial_state.newest_published_at or '-' }}</span>
       {% endif %}
-      · <a href="/system/ws-initial">查看新入库下钻</a>
+      · <a href="#ws-initial">查看新入库下钻</a>
     </div>
     {% endif %}
   </div>
+
+  <section class="panel system-detail" id="ws-initial" style="margin-top:14px">
+    <div class="page-head" style="margin-bottom:12px">
+      <h2 style="margin:0">Initial History 下钻</h2>
+      <div class="meta">只读审计 · 不推进游标 · 不补发 Telegram</div>
+    </div>
+    {% with review = ws_review %}
+    {% include "ws_initial_review.html" %}
+    {% endwith %}
+  </section>
 
   <div class="panel system-detail" id="log-events-panel" style="margin-top:14px">
     {% set log_events = system_health.recent_monitor_log_events %}

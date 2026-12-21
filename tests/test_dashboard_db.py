@@ -803,8 +803,82 @@ def test_query_aggregation_report_counts_skipped_records(dashboard_history_db):
     assert report["skipped_7d"] >= 2
     assert report["skipped_24h"] >= 2
     assert sum(slot["count"] for slot in report["hourly_counts"]) >= 2
+    assert report["aggregation_skipped_7d"] >= 2
+    assert report["aggregation_skipped_24h"] >= 2
+    assert report["other_skipped_7d"] == 0
+    assert report["other_skipped_24h"] == 0
+    assert sum(slot["count"] for slot in report["aggregation_hourly_counts"]) >= 2
     ids = {row["message_id"] for row in report["skip_records"]}
     assert {"agg-t1", "agg-t2"}.issubset(ids)
+    assert all(row["skip_category"] == "aggregation" for row in report["skip_records"])
+
+
+def test_aggregation_report_separates_non_aggregation_skips(dashboard_history_db):
+    conn = sqlite3.connect(dashboard_history_db)
+    conn.executemany(
+        """
+        INSERT INTO telegram_delivery_status (message_id, mode, status, detail, updated_at)
+        VALUES (?, ?, 'skipped', ?, ?)
+        """,
+        [
+            ("agg-1", "realtime", "aggregation_v2 similar_to=orig-1 at=2026-12-21 12:00:00", history_ts(-5)),
+            ("notcfg-1", "realtime", "Telegram 未配置", history_ts(-4)),
+            ("temp-1", "catchup", "HISTORY_DB=/tmp/x.sqlite3 是临时测试库，已跳过真实 Telegram 发送；如需强制发送，设置 ALLOW_TMP_TELEGRAM=1", history_ts(-3)),
+            ("ws-summary-1", "ws_initial_summary", "stored=19 push_candidates=6 truncated=False", history_ts(-2)),
+            ("other-1", "health_heartbeat", "unknown skip reason", history_ts(-1)),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    report = db.query_aggregation_report()
+
+    assert report["skipped_24h"] == 5
+    assert report["skipped_7d"] == 5
+    assert report["aggregation_skipped_24h"] == 1
+    assert report["aggregation_skipped_7d"] == 1
+    assert report["other_skipped_24h"] == 4
+    assert report["other_skipped_7d"] == 4
+    assert report["skip_category_counts_24h"] == {
+        "aggregation": 1,
+        "telegram_not_configured": 1,
+        "temp_db_guard": 1,
+        "summary_skipped": 1,
+        "other": 1,
+    }
+    assert sum(slot["count"] for slot in report["hourly_counts"]) == 5
+    assert sum(slot["count"] for slot in report["aggregation_hourly_counts"]) == 1
+    assert report["daily_counts"] == [{"day": datetime.now().strftime("%Y-%m-%d"), "count": 5}] or sum(
+        row["count"] for row in report["daily_counts"]
+    ) == 5
+    by_id = {row["message_id"]: row for row in report["skip_records"]}
+    assert by_id["agg-1"]["skip_category"] == "aggregation"
+    assert by_id["agg-1"]["similar_to_id"] == "orig-1"
+    assert by_id["notcfg-1"]["skip_category"] == "telegram_not_configured"
+    assert by_id["notcfg-1"]["similar_to_id"] == ""
+    assert by_id["temp-1"]["skip_category"] == "temp_db_guard"
+    assert by_id["ws-summary-1"]["skip_category"] == "summary_skipped"
+    assert by_id["other-1"]["skip_category"] == "other"
+    assert db.classify_skipped_delivery("realtime", "aggregation_v2 similar_to=x") == "aggregation"
+    assert db.classify_skipped_delivery("realtime", "similar_to=x") == "aggregation"
+
+
+def test_aggregation_report_ignores_skips_older_than_seven_days(dashboard_history_db):
+    conn = sqlite3.connect(dashboard_history_db)
+    conn.execute(
+        """
+        INSERT INTO telegram_delivery_status (message_id, mode, status, detail, updated_at)
+        VALUES ('old-skip', 'realtime', 'skipped', 'aggregation_v2 similar_to=old', ?)
+        """,
+        (history_ts(-60 * 24 * 8),),
+    )
+    conn.commit()
+    conn.close()
+
+    report = db.query_aggregation_report()
+
+    assert report["skipped_7d"] == 0
+    assert report["aggregation_skipped_7d"] == 0
 
 
 def test_query_item_context_returns_window(dashboard_history_db):

@@ -782,6 +782,11 @@ def create_app() -> FastAPI:
         health = history_health()
         system_health = query_system_health() if health["status"] == "ok" else {}
         provider_call_stats = query_provider_call_stats() if health["status"] == "ok" else {}
+        ws_initial_review_data = {}
+        if health["status"] == "ok":
+            ws_initial_review_data = query_ws_initial_review()
+            for item in ws_initial_review_data.get("items", []):
+                item["summary"] = compact_text(item.get("title"), item.get("content"), limit=140)
         return templates.TemplateResponse(
             request,
             "system.html",
@@ -790,6 +795,7 @@ def create_app() -> FastAPI:
                 "system_health": system_health,
                 "provider_statuses": provider_statuses(),
                 "provider_call_stats": provider_call_stats,
+                "ws_review": ws_initial_review_data,
                 "nav": query_nav_summary(),
             },
         )
@@ -817,21 +823,10 @@ def create_app() -> FastAPI:
         }
 
     @app.get("/system/ws-initial")
-    async def ws_initial_review(request: Request):
-        health = history_health()
-        review = query_ws_initial_review() if health["status"] == "ok" else {}
-        if review:
-            for item in review["items"]:
-                item["summary"] = compact_text(item.get("title"), item.get("content"), limit=140)
-        return templates.TemplateResponse(
-            request,
-            "ws_initial_review.html",
-            {
-                "health": health,
-                "review": review,
-                "nav": query_nav_summary(),
-            },
-        )
+    async def ws_initial_review():
+        # The review used to be its own page; it now lives inline in /system.
+        # Keep the old URL as a bookmark-compatible redirect to the anchor.
+        return RedirectResponse(url="/system#ws-initial", status_code=307)
 
     @app.get("/analyze")
     async def analyze(request: Request):

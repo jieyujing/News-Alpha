@@ -1134,9 +1134,30 @@ def query_nav_summary() -> dict[str, Any]:
         return {"ok": False, "t3": 0, "total": 0}
 
 
-def query_aggregation_report() -> dict[str, Any]:
-    import re
+_AGGREGATION_SIMILAR_RE = re.compile(r"similar_to=(\S+)")
 
+
+def classify_skipped_delivery(mode: object, detail: object) -> str:
+    """Map a telegram_delivery_status skipped row to its skip reason.
+
+    Aggregation suppression is only one of several reasons a push is marked
+    skipped (Telegram not configured, temp-DB guard, catchup/initial summary,
+    etc.). Keep the classification here so the aggregation report does not
+    overstate its effect.
+    """
+    text = str(detail or "")
+    if "aggregation_v2" in text or _AGGREGATION_SIMILAR_RE.search(text):
+        return "aggregation"
+    if "Telegram 未配置" in text:
+        return "telegram_not_configured"
+    if "临时测试库" in text or "ALLOW_TMP_TELEGRAM" in text or "临时库" in text:
+        return "temp_db_guard"
+    if str(mode or "").endswith("summary"):
+        return "summary_skipped"
+    return "other"
+
+
+def query_aggregation_report() -> dict[str, Any]:
     since_7d = since_text(24 * 7)
     agg_enabled = os.getenv("AGGREGATION_V2", "0").lower() in {"1", "true", "yes", "on"}
     agg_window_seconds = env_int("AGGREGATION_WINDOW_SECONDS", 180, 1, 3600)
@@ -1146,20 +1167,19 @@ def query_aggregation_report() -> dict[str, Any]:
         "no",
         "off",
     }
-    similar_pattern = re.compile(r"similar_to=(\S+)")
 
     with open_readonly_connection() as conn:
-        skipped_7d = conn.execute(
+        skipped_rows = conn.execute(
             """
-            SELECT COUNT(*)
+            SELECT message_id, detail, updated_at, mode,
+                   datetime(updated_at, 'localtime') AS updated_at_local
             FROM telegram_delivery_status
-            WHERE status = 'skipped' AND updated_at >= ?
+            WHERE status = 'skipped'
             """,
-            (since_7d,),
-        ).fetchone()[0]
+        ).fetchall()
         rows = conn.execute(
             """
-            SELECT t.message_id, t.detail, t.updated_at, t.mode,
+            SELECT t.message_id, t.detail, datetime(t.updated_at, 'localtime') AS updated_at, t.mode,
                    h.title, h.content, h.published_at, h.priority_level
             FROM telegram_delivery_status t
             LEFT JOIN flash_history h ON h.id = t.message_id
@@ -1173,12 +1193,13 @@ def query_aggregation_report() -> dict[str, Any]:
         similar_ids = set()
         for row in rows:
             detail = str(row["detail"] or "")
-            match = similar_pattern.search(detail)
+            match = _AGGREGATION_SIMILAR_RE.search(detail)
             similar_to_id = match.group(1) if match else ""
             if similar_to_id:
                 similar_ids.add(similar_to_id)
             record = row_to_dict(row)
             record["similar_to_id"] = similar_to_id
+            record["skip_category"] = classify_skipped_delivery(record["mode"], detail)
             record["summary"] = (str(row["title"] or "") or str(row["content"] or ""))[:100]
             skip_records.append(record)
 
@@ -1195,39 +1216,70 @@ def query_aggregation_report() -> dict[str, Any]:
             ).fetchall()
             similar_items = {str(row["id"]): row_to_dict(row) for row in similar_rows}
 
-        daily_rows = conn.execute(
-            """
-            SELECT strftime('%Y-%m-%d', updated_at) AS day, COUNT(*) AS count
-            FROM telegram_delivery_status
-            WHERE status = 'skipped' AND updated_at >= ?
-            GROUP BY day
-            ORDER BY day DESC
-            """,
-            (since_7d,),
-        ).fetchall()
         since_24h = since_text(24)
-        hourly_rows = conn.execute(
-            """
-            SELECT strftime('%H', updated_at) AS hour, COUNT(*) AS count
-            FROM telegram_delivery_status
-            WHERE status = 'skipped' AND updated_at >= ?
-            GROUP BY hour
-            ORDER BY hour
-            """,
-            (since_24h,),
-        ).fetchall()
-        hourly_map = {str(row["hour"]): int(row["count"]) for row in hourly_rows}
-        hourly_counts = [{"hour": f"{hour:02d}", "count": hourly_map.get(f"{hour:02d}", 0)} for hour in range(24)]
-        skipped_24h = sum(row["count"] for row in hourly_counts)
+
+    # Classify all skipped rows in Python so the aggregation report, its
+    # hourly/daily charts, and the JSON API share one source of truth for
+    # "how many pushes did aggregation actually suppress".
+    skipped_7d = 0
+    skipped_24h = 0
+    aggregation_skipped_24h = 0
+    aggregation_skipped_7d = 0
+    hourly_map: dict[str, int] = {}
+    daily_map: dict[str, int] = {}
+    aggregation_hourly_map: dict[str, int] = {}
+    aggregation_daily_map: dict[str, int] = {}
+    category_counts_24h: dict[str, int] = {}
+    category_counts_7d: dict[str, int] = {}
+    for row in skipped_rows:
+        updated_at = str(row["updated_at_local"] or "")
+        if not updated_at or updated_at < since_7d:
+            continue
+        mode = str(row["mode"] or "")
+        detail = str(row["detail"] or "")
+        category = classify_skipped_delivery(mode, detail)
+        is_aggregation = category == "aggregation"
+        category_counts_7d[category] = category_counts_7d.get(category, 0) + 1
+        skipped_7d += 1
+        if is_aggregation:
+            aggregation_skipped_7d += 1
+        day = updated_at[:10]
+        daily_map[day] = daily_map.get(day, 0) + 1
+        if is_aggregation:
+            aggregation_daily_map[day] = aggregation_daily_map.get(day, 0) + 1
+        if updated_at >= since_24h:
+            skipped_24h += 1
+            hour = updated_at[11:13]
+            hourly_map[hour] = hourly_map.get(hour, 0) + 1
+            category_counts_24h[category] = category_counts_24h.get(category, 0) + 1
+            if is_aggregation:
+                aggregation_skipped_24h += 1
+                aggregation_hourly_map[hour] = aggregation_hourly_map.get(hour, 0) + 1
+    hourly_counts = [{"hour": f"{hour:02d}", "count": hourly_map.get(f"{hour:02d}", 0)} for hour in range(24)]
+    daily_counts = [{"day": day, "count": daily_map[day]} for day in sorted(daily_map, reverse=True)]
+    aggregation_hourly_counts = [
+        {"hour": f"{hour:02d}", "count": aggregation_hourly_map.get(f"{hour:02d}", 0)} for hour in range(24)
+    ]
+    aggregation_daily_counts = [
+        {"day": day, "count": aggregation_daily_map[day]} for day in sorted(aggregation_daily_map, reverse=True)
+    ]
 
     return {
         "agg_enabled": agg_enabled,
         "agg_window_seconds": agg_window_seconds,
         "agg_bypass_important": agg_bypass_important,
+        "aggregation_skipped_24h": aggregation_skipped_24h,
+        "aggregation_skipped_7d": aggregation_skipped_7d,
+        "other_skipped_24h": skipped_24h - aggregation_skipped_24h,
+        "other_skipped_7d": skipped_7d - aggregation_skipped_7d,
         "skipped_7d": skipped_7d,
         "skipped_24h": skipped_24h,
         "hourly_counts": hourly_counts,
+        "aggregation_hourly_counts": aggregation_hourly_counts,
+        "aggregation_daily_counts": aggregation_daily_counts,
+        "skip_category_counts_24h": category_counts_24h,
+        "skip_category_counts_7d": category_counts_7d,
         "skip_records": skip_records,
         "similar_items": similar_items,
-        "daily_counts": [row_to_dict(row) for row in daily_rows],
+        "daily_counts": daily_counts,
     }

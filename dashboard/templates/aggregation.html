@@ -5,6 +5,7 @@
   <div class="page-head">
     <h1>聚合降噪报告</h1>
     <div class="meta">只读诊断，不修改聚合配置 · 需开启 <span class="mono">AGGREGATION_V2=1</span></div>
+    <div class="meta" style="margin-top:4px">口径：只统计 <span class="mono">aggregation_v2</span> 产生的抑制；Telegram 未配置、临时库保护、摘要跳过等其他 skipped 原因单独列出，不计入聚合效果。</div>
     <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <button type="button" id="agg-refresh-btn" onclick="refreshAggregationStats()">刷新统计</button>
       <span id="agg-refresh-status" class="meta"></span>
@@ -30,13 +31,18 @@
       <div class="stat-value" style="font-size:18px">{{ '是' if agg.agg_bypass_important else '否' }}</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label">24h 被抑制</div>
-      <div class="stat-value" id="agg-skipped-24h">{{ agg.skipped_24h }}</div>
-      <div class="meta">减少推送 <span id="agg-skipped-24h-meta">{{ agg.skipped_24h }}</span> 条</div>
+      <div class="stat-label">24h 聚合抑制</div>
+      <div class="stat-value" id="agg-agg-skipped-24h">{{ agg.aggregation_skipped_24h }}</div>
+      <div class="meta">减少推送 <span id="agg-agg-skipped-24h-meta">{{ agg.aggregation_skipped_24h }}</span> 条</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label">7天 被抑制</div>
-      <div class="stat-value" id="agg-skipped-7d">{{ agg.skipped_7d }}</div>
+      <div class="stat-label">7天 聚合抑制</div>
+      <div class="stat-value" id="agg-agg-skipped-7d">{{ agg.aggregation_skipped_7d }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">24h 其他 skipped</div>
+      <div class="stat-value" id="agg-other-skipped-24h">{{ agg.other_skipped_24h }}</div>
+      <div class="meta">全部 skipped <span id="agg-skipped-24h">{{ agg.skipped_24h }}</span> 条（非聚合原因）</div>
     </div>
   </div>
 
@@ -48,10 +54,29 @@
   </div>
   {% endif %}
 
-  {% if agg.hourly_counts %}
+  {% set category_labels = [
+    ('aggregation', '聚合降噪抑制'),
+    ('telegram_not_configured', 'Telegram 未配置'),
+    ('temp_db_guard', '临时库测试保护'),
+    ('summary_skipped', '摘要跳过'),
+    ('other', '其他跳过'),
+  ] %}
   <div class="panel" style="margin-bottom:16px">
-    <h2 style="margin-top:0">最近 24h 抑制分布</h2>
-    {% set max_count = agg.hourly_counts | map(attribute='count') | max %}
+    <h2 style="margin-top:0">24h skipped 原因拆分</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      {% for key, label in category_labels %}
+      {% set count = agg.skip_category_counts_24h.get(key, 0) %}
+      <span class="pill {{ 'sent' if key == 'aggregation' and count else ('none' if not count else 'skipped') }}">{{ label }} · {{ count }}</span>
+      {% endfor %}
+    </div>
+    <div class="meta" style="margin-top:8px">只有“聚合降噪抑制”计入上方聚合效果；其他原因由 Telegram 配置、测试保护或摘要策略产生，与聚合无关。</div>
+  </div>
+
+  <div class="panel" style="margin-bottom:16px">
+    <h2 style="margin-top:0">最近 24h 聚合抑制分布</h2>
+    {% set agg_24h = agg.aggregation_skipped_24h | int %}
+    {% if agg_24h > 0 %}
+    {% set max_count = agg.aggregation_hourly_counts | map(attribute='count') | max %}
     {% set denom = [max_count, 1] | max %}
     {% set bar_h = 60 %}
     {% set bar_w = 16 %}
@@ -60,13 +85,13 @@
     {% set svg_h = bar_h + 28 %}
     <div style="overflow-x:auto">
       <svg viewBox="0 0 {{ svg_w }} {{ svg_h }}" width="{{ svg_w * 1.5 }}" height="{{ svg_h * 1.5 }}" xmlns="http://www.w3.org/2000/svg" style="display:block">
-        {% for item in agg.hourly_counts %}
+        {% for item in agg.aggregation_hourly_counts %}
           {% set x = loop.index0 * (bar_w + gap) + gap %}
           {% set bh = ((item.count / denom) * bar_h) | int %}
           {% set by = bar_h - bh %}
           {% if item.count > 0 %}
           <rect x="{{ x }}" y="{{ by }}" width="{{ bar_w }}" height="{{ bh }}" fill="#1d6678" rx="2" opacity="0.85">
-            <title>{{ item.hour }}:00 · {{ item.count }} 条被抑制</title>
+            <title>{{ item.hour }}:00 · {{ item.count }} 条被聚合抑制</title>
           </rect>
           {% if item.count == max_count and max_count > 0 %}
           <text x="{{ x + bar_w // 2 }}" y="{{ by - 3 }}" text-anchor="middle" font-size="9" fill="#1d6678">{{ item.count }}</text>
@@ -80,15 +105,17 @@
         {% endfor %}
       </svg>
     </div>
-    <div class="meta" style="margin-top:6px">横轴：小时（00-23）· 纵轴：被抑制条数 · 鼠标悬停查看数值。</div>
+    <div class="meta" style="margin-top:6px">横轴：小时（00-23，本地时间）· 纵轴：被聚合抑制条数 · 鼠标悬停查看数值。</div>
+    {% else %}
+    <div class="empty">最近 24 小时没有聚合抑制记录（AGGREGATION_V2 未触发或尚未开启）。</div>
+    {% endif %}
   </div>
-  {% endif %}
 
-  {% if agg.daily_counts %}
+  {% if agg.aggregation_daily_counts %}
   <div class="panel" style="margin-bottom:16px">
-    <div class="muted" style="margin-bottom:8px">最近 7 天 skipped 分布</div>
+    <div class="muted" style="margin-bottom:8px">最近 7 天聚合抑制分布</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      {% for row in agg.daily_counts %}
+      {% for row in agg.aggregation_daily_counts %}
       <span class="pill">{{ row.day }} · {{ row.count }}</span>
       {% endfor %}
     </div>
@@ -97,14 +124,15 @@
 
   {% if agg.skip_records %}
   <div class="panel" style="margin-bottom:0">
-    <h2 style="margin:0">最近被抑制明细</h2>
-    <div class="meta">最多展示 60 条。</div>
+    <h2 style="margin:0">最近 skipped 明细</h2>
+    <div class="meta">最多展示 60 条，含非聚合原因的跳过记录；“原因”列标出实际跳过来源。</div>
   </div>
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
           <th>跳过时间</th>
+          <th>原因</th>
           <th>优先级</th>
           <th>被跳消息</th>
           <th>相似原消息</th>
@@ -112,11 +140,16 @@
         </tr>
       </thead>
       <tbody>
+        {% set reason_labels = dict(category_labels) %}
         {% for item in agg.skip_records %}
         {% set row_class = priority_class(item.priority_level) %}
         {% set original = agg.similar_items.get(item.similar_to_id) %}
+        {% set category = item.skip_category or 'other' %}
         <tr class="row-{{ row_class }}">
           <td class="mono" style="white-space:nowrap">{{ (item.updated_at or '')[:19] }}</td>
+          <td>
+            <span class="pill {{ 'sent' if category == 'aggregation' else ('skipped' if category != 'other' else 'none') }}">{{ reason_labels.get(category, '其他跳过') }}</span>
+          </td>
           <td><span class="pill {{ row_class }}">{{ item.priority_level or '-' }}</span></td>
           <td>
             <a href="/item/{{ item.message_id }}">{{ item.summary or item.message_id }}</a>
@@ -161,12 +194,16 @@ function refreshAggregationStats() {
         status.textContent = '读取失败：' + (data.error || '未知错误');
         return;
       }
-      const skipped24h = document.getElementById('agg-skipped-24h');
-      const skipped24hMeta = document.getElementById('agg-skipped-24h-meta');
-      const skipped7d = document.getElementById('agg-skipped-7d');
-      if (skipped24h) skipped24h.textContent = data.skipped_24h ?? '-';
-      if (skipped24hMeta) skipped24hMeta.textContent = data.skipped_24h ?? '-';
-      if (skipped7d) skipped7d.textContent = data.skipped_7d ?? '-';
+      const aggSkipped24h = document.getElementById('agg-agg-skipped-24h');
+      const aggSkipped24hMeta = document.getElementById('agg-agg-skipped-24h-meta');
+      const aggSkipped7d = document.getElementById('agg-agg-skipped-7d');
+      const otherSkipped24h = document.getElementById('agg-other-skipped-24h');
+      const totalSkipped24h = document.getElementById('agg-skipped-24h');
+      if (aggSkipped24h) aggSkipped24h.textContent = data.aggregation_skipped_24h ?? '-';
+      if (aggSkipped24hMeta) aggSkipped24hMeta.textContent = data.aggregation_skipped_24h ?? '-';
+      if (aggSkipped7d) aggSkipped7d.textContent = data.aggregation_skipped_7d ?? '-';
+      if (otherSkipped24h) otherSkipped24h.textContent = data.other_skipped_24h ?? '-';
+      if (totalSkipped24h) totalSkipped24h.textContent = data.skipped_24h ?? '-';
       status.textContent = '已刷新 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
     })
     .catch((error) => {

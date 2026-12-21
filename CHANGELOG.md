@@ -4,7 +4,9 @@
 
 ## Unreleased
 
-- 初始化 Matt Pocock 工程技能仓库配置：在 `AGENTS.md` 追加 `## Agent skills` 段，新增 `docs/agents/issue-tracker.md`（GitHub Issues）、`docs/agents/triage-labels.md`（默认五个 triage 标签）、`docs/agents/domain.md`（single-context 领域文档消费规则）；GitHub 仓库补齐 `needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human` 四个 triage 标签。
+- 修复聚合降噪报告的口径误导：`telegram_delivery_status` 的 `skipped` 记录先按原因分类（聚合抑制 / Telegram 未配置 / 临时库保护 / 摘要跳过 / 其他），只有 `aggregation_v2` 计入“聚合抑制”；新增 `aggregation_skipped_24h/7d`、`other_skipped_24h/7d`、`skip_category_counts_24h/7d`、`aggregation_hourly_counts`、`aggregation_daily_counts`，原 `skipped_24h/7d`、`hourly_counts`、`daily_counts` 保留为全部 skipped 口径以兼容既有调用；`/aggregation` 页面同步改为展示“聚合抑制”与“其他 skipped”分开的统计卡、原因拆分条、聚合小时图/日分布和原因列，并修正小时统计使用本地时间。
+- 收敛 `/system/ws-initial` 独立下钻页：`ws_initial_review.html` 改为模板 partial，内联到 `/system` 的 `#ws-initial` 锚点区块（同源数据与行动指南），系统页两个下钻链接改为 `#ws-initial`；旧路由 `/system/ws-initial` 保留为 307 重定向到 `/system#ws-initial`，兼容既有书签与文档链接。
+- 补充聚合报告分类口径、页面渲染、系统页内联下钻和旧路由重定向的测试覆盖（`pytest` 308 passed）。
 
 ## 2026-07-18
 
