@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 初始化 Matt Pocock 工程技能仓库配置：在 `AGENTS.md` 追加 `## Agent skills` 段，新增 `docs/agents/issue-tracker.md`（GitHub Issues）、`docs/agents/triage-labels.md`（默认五个 triage 标签）、`docs/agents/domain.md`（single-context 领域文档消费规则）；GitHub 仓库补齐 `needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human` 四个 triage 标签。
+
 ## 2026-07-18
 
 - 归档 2026-07-11 至 2026-07-17 新增的 15 个自然分析样本只读审计：确认方向冲突与强方向一致样本均已出现，记录 JSON/引用完整性、Provider 分歧、置信度偏差和证据集敏感性，后续先设计确定性证据包与敏感度/校准层，不立即修改 judgement Prompt 或 evidence scoring。

@@ -125,3 +125,17 @@ commit body 四段缺一不可，缺失视为不合格 commit。
 - .env 只能提交 .env.example，真实密钥禁止入库
 - **如果修改可能影响稳定性，必须优先保证系统可用，而不是代码优化或重构**
 - 完整规则、测试要求、汇报格式见 PROTOCOL.md
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in this repo's GitHub Issues (`jieyujing/News-Alpha`) and are managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage labels are used with their default names: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context repo: `GLOSSARY.md` at the repo root and `docs/adr/` hold the domain docs. See `docs/agents/domain.md`.
